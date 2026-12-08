@@ -9,7 +9,6 @@
 </head>
 <body style="background:#0f172a;color:white;font-family:sans-serif">
 <div id="app" style="max-width:600px;margin:0 auto;padding:16px"></div>
-<audio id="remoteAudio" autoplay playsinline style="display:none"></audio>
 <script>
 const SUPABASE_URL="https://vptufnlbdemwgefsysxk.supabase.co";
 const SUPABASE_KEY="sb_publishable_HRpsS-YnK1I1whJ_lw9PcQ_7in6v0dc";
@@ -60,7 +59,7 @@ async function saveProfile(){
   if(error){document.getElementById('msg').textContent=error.message;return;}
   profile={id:user.id,email:user.email,name,role,state,city,specialties:specs,photo}; render();
 }
-async function logout(){ await sb.auth.signOut(); user=null; profile=null; render(); }
+async function logout(){ stopRing(); await sb.auth.signOut(); user=null; profile=null; render(); }
 async function renderCustomer(){
   const el=document.getElementById('app');
   el.innerHTML=`<header style="display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:8px"><img src="logo.png" style="width:36px;height:36px;border-radius:50%"><b>AUTO_ZONE</b></div><button onclick="logout()" style="background:#334155;padding:8px 14px;border-radius:20px;font-size:13px">Logout</button></header>
@@ -95,68 +94,72 @@ async function acceptBooking(id){ await sb.from('bookings').update({status:'acce
 async function doneBooking(id){ await sb.from('bookings').update({status:'done'}).eq('id',id); render(); }
 async function openChat(bid){ currentBooking=bid; const {data}=await sb.from('messages').select('*').eq('booking_id',bid).order('created_at',{ascending:true}); const el=document.getElementById('app'); el.innerHTML=`<button onclick="render()" style="margin-bottom:10px">← Back</button><h2 style="font-weight:800">Chat</h2><div style="background:#1e293b;padding:14px;border-radius:14px;height:300px;overflow:auto;margin-top:10px">${(data||[]).map(m=>`<p><b>${m.sender_email===user.email?'You':'Them'}:</b> ${esc(m.text)}</p>`).join('')}</div><div style="display:flex;gap:8px;margin-top:10px"><input id="chatInput" placeholder="Type..." style="flex:1;padding:12px;border-radius:10px;color:#111"><button onclick="sendMsg()" style="background:#f97316;padding:12px 16px;border-radius:10px;font-weight:700">Send</button></div>`; }
 async function sendMsg(){ const t=document.getElementById('chatInput').value.trim(); if(!t) return; await sb.from('messages').insert([{booking_id:currentBooking,sender_email:user.email,text:t}]); openChat(currentBooking); }
-// --- VOICE CALL (Voice Only, No Number Shared) ---
-let pc=null, localStream=null, callChannel=null, callBookingId=null, isCaller=false, watchedIds=new Set();
-function watchCalls(ids){
-  ids.forEach(id=>{
-    if(watchedIds.has(id)) return; watchedIds.add(id);
-    const ch=sb.channel('call-'+id);
-    ch.on('broadcast',{event:'signal'}, async ({payload})=>{
-      if(payload.type==='offer' && !isCaller && !pc){ await showIncoming(id,payload.offer,ch); }
-      if(payload.type==='answer' && isCaller && pc){ await pc.setRemoteDescription(new RTCSessionDescription(payload.answer)); }
-      if(payload.type==='ice' && pc){ try{ await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)); }catch(e){} }
-      if(payload.type==='end'){ endCall(true); }
-    }).subscribe();
-    if(!callChannel) callChannel=ch;
-  });
+// --- VOICE CALL WITH RINGING (WhatsApp style) ---
+let callChannel=null, callBookingId=null, isCaller=false, watched=new Set(), ringTimer=null, ringCtx=null;
+function getChannel(bid){
+  if(callChannel && callBookingId===bid) return callChannel;
+  const ch=sb.channel('call-'+bid);
+  ch.on('broadcast',{event:'call'}, ({payload})=>{
+    if(payload.type==='ring' && payload.from!==user.email){ showIncoming(bid, payload.from); }
+    if(payload.type==='accept' && isCaller){ stopRing(); joinCall(bid); }
+    if(payload.type==='decline' && isCaller){ stopRing(); alert('Call declined'); render(); }
+    if(payload.type==='end'){ stopRing(); if(document.getElementById('callFrame')){ alert('Call ended'); render(); } }
+  }).subscribe();
+  callChannel=ch; callBookingId=bid; return ch;
 }
-async function showIncoming(bid,offer,ch){
-  callBookingId=bid; callChannel=ch; window._pendingOffer=offer;
-  const el=document.getElementById('app');
-  el.innerHTML=`<h2 style="font-weight:800">📞 Incoming Voice Call</h2><p style="color:#94a3b8;margin-top:10px">Booking #${bid} - Voice Only, no number shared</p><div style="background:#1e293b;padding:20px;border-radius:14px;margin-top:12px;text-align:center"><p style="font-size:50px">🎧</p><button onclick="acceptCall()" style="background:#16a34a;padding:12px 20px;border-radius:10px;font-weight:800">Accept</button> <button onclick="declineCall()" style="background:#dc2626;padding:12px 20px;border-radius:10px;font-weight:800">Decline</button></div>`;
+function watchCalls(ids){ ids.forEach(id=>{ if(watched.has(id)) return; watched.add(id); getChannel(id); }); }
+function playRing(){
+  stopRing();
+  try{
+    ringCtx=new (window.AudioContext||window.webkitAudioContext)();
+    const beep=()=>{ if(!ringCtx) return; const o=ringCtx.createOscillator(), g=ringCtx.createGain(); o.connect(g); g.connect(ringCtx.destination); o.frequency.value=880; g.gain.value=0.15; o.start(); setTimeout(()=>{o.stop();},400); setTimeout(()=>{ if(ringCtx){ const o2=ringCtx.createOscillator(), g2=ringCtx.createGain(); o2.connect(g2); g2.connect(ringCtx.destination); o2.frequency.value=880; g2.gain.value=0.15; o2.start(); setTimeout(()=>o2.stop(),400); } },600); };
+    beep(); ringTimer=setInterval(beep,2000);
+  }catch(e){}
 }
+function stopRing(){ if(ringTimer) clearInterval(ringTimer); ringTimer=null; if(ringCtx){ try{ringCtx.close();}catch(e){} ringCtx=null; } }
 async function openCall(bid){
   callBookingId=bid; isCaller=true;
+  const ch=getChannel(bid);
+  // wait a bit for channel to subscribe then send ring
+  setTimeout(()=>{ ch.send({type:'broadcast',event:'call',payload:{type:'ring',from:user.email}}); },500);
   const el=document.getElementById('app');
-  el.innerHTML=`<button onclick="render()" style="margin-bottom:10px">← Back</button><h2 style="font-weight:800">📞 Voice Call</h2><p id="callStatus" style="color:#94a3b8;margin-top:10px">Calling... waiting for other side to accept. Keep this page open.</p><div style="background:#1e293b;padding:20px;border-radius:14px;margin-top:12px;text-align:center"><p style="font-size:50px">🎧</p><p>Voice Only - No number shared</p><button onclick="endCall()" style="background:#dc2626;padding:12px 20px;border-radius:10px;font-weight:800;margin-top:12px">End Call</button></div>`;
-  try{ localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false}); }catch(e){ alert('Please allow microphone: '+e.message); return; }
-  ensureChannel(bid);
-  createPeer(true);
+  el.innerHTML=`<h2 style="font-weight:800">📞 Calling...</h2><p style="color:#94a3b8;margin-top:10px">Ringing the other side... Keep this page open.</p><div style="background:#1e293b;padding:20px;border-radius:14px;margin-top:12px;text-align:center"><p style="font-size:60px">📞</p><p style="font-size:18px">Calling...</p><button onclick="cancelCall()" style="background:#dc2626;padding:12px 24px;border-radius:10px;font-weight:800;margin-top:12px">Cancel</button></div>`;
+  playRing();
 }
-function ensureChannel(bid){
-  if(callChannel) return;
-  callChannel=sb.channel('call-'+bid);
-  callChannel.on('broadcast',{event:'signal'}, async ({payload})=>{
-    if(payload.type==='answer' && isCaller && pc){ await pc.setRemoteDescription(new RTCSessionDescription(payload.answer)); }
-    if(payload.type==='ice' && pc){ try{ await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)); }catch(e){} }
-    if(payload.type==='end'){ endCall(true); }
-  }).subscribe();
-}
-function createPeer(isOffer){
-  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-  localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
-  pc.ontrack=e=>{ const a=document.getElementById('remoteAudio'); if(a) a.srcObject=e.streams[0]; };
-  pc.onicecandidate=e=>{ if(e.candidate && callChannel) callChannel.send({type:'broadcast',event:'signal',payload:{type:'ice',candidate:e.candidate}}); };
-  if(isOffer){ pc.createOffer().then(async o=>{ await pc.setLocalDescription(o); if(callChannel) callChannel.send({type:'broadcast',event:'signal',payload:{type:'offer',offer:o}}); }); }
-}
-async function acceptCall(){
-  isCaller=false;
-  try{ localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false}); }catch(e){ alert('Please allow microphone: '+e.message); return; }
-  createPeer(false);
-  await pc.setRemoteDescription(new RTCSessionDescription(window._pendingOffer));
-  const ans=await pc.createAnswer(); await pc.setLocalDescription(ans);
-  if(callChannel) callChannel.send({type:'broadcast',event:'signal',payload:{type:'answer',answer:ans}});
+function showIncoming(bid, from){
+  callBookingId=bid; isCaller=false; getChannel(bid);
+  playRing();
   const el=document.getElementById('app');
-  el.innerHTML=`<h2 style="font-weight:800">📞 On Call</h2><p style="color:#94a3b8">Voice Only - No number shared</p><div style="background:#1e293b;padding:20px;border-radius:14px;margin-top:12px;text-align:center"><p style="font-size:50px">🎧</p><p>Connected - Talk now</p><button onclick="endCall()" style="background:#dc2626;padding:12px 20px;border-radius:10px;font-weight:800;margin-top:12px">End Call</button></div>`;
-  pc.ontrack=e=>{ const a=document.getElementById('remoteAudio'); if(a) a.srcObject=e.streams[0]; };
+  el.innerHTML=`<h2 style="font-weight:800">📞 Incoming Voice Call</h2><p style="color:#94a3b8;margin-top:10px">Booking #${bid} - Voice Only, no number shared</p><div style="background:#1e293b;padding:20px;border-radius:14px;margin-top:12px;text-align:center"><p style="font-size:60px">📞</p><p style="font-size:18px">Ringing... Ringing...</p><button onclick="acceptCall()" style="background:#16a34a;padding:14px 24px;border-radius:10px;font-weight:800">✅ Accept</button> <button onclick="declineCall()" style="background:#dc2626;padding:14px 24px;border-radius:10px;font-weight:800">❌ Decline</button></div>`;
+  if(navigator.vibrate) navigator.vibrate([500,300,500,300,500]);
 }
-function declineCall(){ if(callChannel) callChannel.send({type:'broadcast',event:'signal',payload:{type:'end'}}); endCall(true); }
-function endCall(fromRemote){
-  if(callChannel && !fromRemote) callChannel.send({type:'broadcast',event:'signal',payload:{type:'end'}});
-  if(pc) pc.close(); pc=null;
-  if(localStream) localStream.getTracks().forEach(t=>t.stop()); localStream=null;
-  isCaller=false;
-  if(fromRemote) alert('Call ended');
+function acceptCall(){
+  stopRing();
+  const ch=getChannel(callBookingId);
+  ch.send({type:'broadcast',event:'call',payload:{type:'accept',from:user.email}});
+  joinCall(callBookingId);
+}
+function declineCall(){
+  stopRing();
+  const ch=getChannel(callBookingId);
+  ch.send({type:'broadcast',event:'call',payload:{type:'decline',from:user.email}});
+  render();
+}
+function cancelCall(){
+  stopRing();
+  const ch=getChannel(callBookingId);
+  ch.send({type:'broadcast',event:'call',payload:{type:'end',from:user.email}});
+  render();
+}
+function joinCall(bid){
+  stopRing();
+  const room='AUTOZONE-'+bid;
+  const el=document.getElementById('app');
+  el.innerHTML=`<button onclick="endCall()" style="margin-bottom:10px;background:#dc2626;padding:10px 16px;border-radius:10px;font-weight:800">End Call ❌</button><h2 style="font-weight:800">📞 On Call - Voice Only</h2><p style="color:#94a3b8;font-size:13px">No number shared. Talk now.</p><iframe id="callFrame" src="https://meet.jit.si/${room}#config.startWithAudioMuted=false&config.startWithVideoMuted=true&config.prejoinPageEnabled=false&config.disableDeepLinking=true&interfaceConfig.SHOW_JITSI_WATERMARK=false" allow="camera; microphone; fullscreen; display-capture" style="width:100%;height:500px;border:0;border-radius:14px;background:#000;margin-top:10px"></iframe><p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:8px">If it asks for microphone, tap Allow. Tap the mic icon in the call to unmute if needed.</p>`;
+}
+function endCall(){
+  stopRing();
+  if(callChannel) callChannel.send({type:'broadcast',event:'call',payload:{type:'end',from:user.email}});
   render();
 }
 init();
