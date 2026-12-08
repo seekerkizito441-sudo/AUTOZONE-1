@@ -9,6 +9,7 @@
 </head>
 <body style="background:#0f172a;color:white;font-family:sans-serif">
 <div id="app" style="max-width:600px;margin:0 auto;padding:16px"></div>
+<audio id="remoteAudio" autoplay playsinline style="display:none"></audio>
 <script>
 const SUPABASE_URL="https://vptufnlbdemwgefsysxk.supabase.co";
 const SUPABASE_KEY="sb_publishable_HRpsS-YnK1I1whJ_lw9PcQ_7in6v0dc";
@@ -84,17 +85,4 @@ async function searchMechs(){
   window._last={state,city,issue,problem};
 }
 async function bookMech(mEmail,mName){ const s=window._last||{state:profile.state,city:profile.city,issue:'General',problem:''}; const {error}=await sb.from('bookings').insert([{customer_email:user.email,customer_name:profile.name,mechanic_email:mEmail,mechanic_name:mName,state:s.state,city:s.city,issue:s.issue,problem:s.problem,status:'pending'}]); if(error){alert(error.message);return;} alert('✅ Booking sent to '+mName); loadMyBookings(); }
-async function loadMyBookings(){ const {data}=await sb.from('bookings').select('*').eq('customer_email',user.email).order('created_at',{ascending:false}); const div=document.getElementById('myBookings'); if(!div) return; div.innerHTML=`<h3 style="font-weight:800;margin-top:16px">My Bookings</h3>`+(data||[]).map(b=>`<div style="background:#1e293b;padding:14px;border-radius:14px;margin-top:10px"><b>${esc(b.mechanic_name)}</b> - ${esc(b.issue)} - <b>${esc(b.status)}</b><br><span style="color:#94a3b8;font-size:13px">${esc(b.city)}, ${esc(b.state)} • ${esc(b.problem)}</span><br>${b.status!=='pending'?`<button onclick="openChat(${b.id})" style="background:#16a34a;padding:8px 12px;border-radius:8px;margin-top:8px">💬 Chat</button>`:'<span style="font-size:13px">Waiting for accept...</span>'}</div>`).join(''); }
-async function renderMechanic(){ const el=document.getElementById('app'); el.innerHTML=`<header style="display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:8px"><img src="logo.png" style="width:36px;height:36px;border-radius:50%"><b>AUTO_ZONE - Mechanic</b></div><button onclick="logout()" style="background:#334155;padding:8px 14px;border-radius:20px;font-size:13px">Logout</button></header>
-<div style="background:#1e293b;padding:16px;border-radius:14px;margin-top:14px;display:flex;gap:12px;align-items:center"><img src="${esc(profile.photo)}" style="width:60px;height:60px;border-radius:50%;object-fit:cover"><div><b>${esc(profile.name)}</b><br><span style="color:#94a3b8;font-size:13px">${esc(profile.specialties)} • ${esc(profile.city)}, ${esc(profile.state)}</span></div></div>
-<p style="font-size:13px;color:#94a3b8;margin-top:10px">You are a mechanic. You CANNOT book - you only receive bookings.</p><h3 style="font-weight:800;margin-top:14px">Incoming Bookings</h3><div id="inbox"></div>`;
-  const {data}=await sb.from('bookings').select('*').eq('mechanic_email',user.email).order('created_at',{ascending:false});
-  document.getElementById('inbox').innerHTML=(data||[]).map(b=>`<div style="background:#1e293b;padding:14px;border-radius:14px;margin-top:10px"><b>${esc(b.customer_name)}</b> - ${esc(b.issue)} - ${esc(b.status)}<br><span style="color:#94a3b8;font-size:13px">${esc(b.city)}, ${esc(b.state)} • ${esc(b.problem)}</span><br>${b.status==='pending'?`<button onclick="acceptBooking(${b.id})" style="background:#16a34a;padding:8px 12px;border-radius:8px;margin-top:8px">✅ Accept</button>`:''}${b.status!=='pending'?`<button onclick="openChat(${b.id})" style="background:#f97316;padding:8px 12px;border-radius:8px;margin-top:8px">💬 Chat</button> <button onclick="doneBooking(${b.id})" style="background:#334155;padding:8px 12px;border-radius:8px;margin-top:8px">Mark Done</button>`:''}</div>`).join('')||'<p>No bookings yet.</p>'; }
-async function acceptBooking(id){ await sb.from('bookings').update({status:'accepted'}).eq('id',id); render(); }
-async function doneBooking(id){ await sb.from('bookings').update({status:'done'}).eq('id',id); render(); }
-async function openChat(bid){ currentBooking=bid; const {data}=await sb.from('messages').select('*').eq('booking_id',bid).order('created_at',{ascending:true}); const el=document.getElementById('app'); el.innerHTML=`<button onclick="render()" style="margin-bottom:10px">← Back</button><h2 style="font-weight:800">Chat</h2><div style="background:#1e293b;padding:14px;border-radius:14px;height:300px;overflow:auto;margin-top:10px">${(data||[]).map(m=>`<p><b>${m.sender_email===user.email?'You':'Them'}:</b> ${esc(m.text)}</p>`).join('')}</div><div style="display:flex;gap:8px;margin-top:10px"><input id="chatInput" placeholder="Type..." style="flex:1;padding:12px;border-radius:10px;color:#111"><button onclick="sendMsg()" style="background:#f97316;padding:12px 16px;border-radius:10px;font-weight:700">Send</button></div>`; }
-async function sendMsg(){ const t=document.getElementById('chatInput').value.trim(); if(!t) return; await sb.from('messages').insert([{booking_id:currentBooking,sender_email:user.email,text:t}]); openChat(currentBooking); }
-init();
-</script>
-</body>
-</html>
+async function loadMyBookings(){ const {data}=await sb.from('bookings').select('*').eq('customer_email',user.email).order('created_at',{ascending:false}); const div=document.getElementById('myBookings'); if(!div) return; div.innerHTML=`<h3 style="font-weight:800;margin-top:16px">My Bookings</h3>`+(data||[]).map(b=>`<div
